@@ -4,6 +4,7 @@
 import { vslConfig } from "../config";
 import { labelOf, type OptionKey } from "./qualify";
 import { getUtms, normalizePhone, type Lead, type Utms } from "./session";
+import { readMatch, type MatchData } from "./tracking";
 
 export type LeadEvent = "aplicacion" | "agendo";
 
@@ -34,9 +35,26 @@ const KOMMO_META_FIELDS = {
   fbp: 1434463,
   /** Cookie _fbc del pixel (identifica el clic en el anuncio). */
   fbc: 1434465,
+  /** `user_data` de Meta ya cifrado y listo para pegar (ver metaUserData). Área de texto. */
+  meta_user_data: 1434467,
 } as const;
 
 export type MetaIds = Partial<Record<keyof typeof KOMMO_META_FIELDS, string>>;
+
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/**
+ * `user_data` de Meta listo para pegar tal cual en el evento de la API de Conversiones: correo,
+ * teléfono, nombre, apellido e ID externo cifrados (los mismos que recibe el pixel) más fbp y fbc.
+ * Make lo copia sin transformar nada. Solo se incluyen valores ya cifrados con SHA-256.
+ */
+export function metaUserData(ids: MetaIds, match: MatchData = {}): string {
+  const data: Record<string, string> = {};
+  for (const [k, v] of Object.entries(match)) if (v && SHA256.test(v)) data[k] = v;
+  if (ids.fbp) data.fbp = ids.fbp;
+  if (ids.fbc) data.fbc = ids.fbc;
+  return Object.keys(data).length ? JSON.stringify(data) : "";
+}
 
 /** Valor de utm_source cuando la visita no trae ninguna UTM (entró directo, sin anuncio). */
 export const UTM_SOURCE_DIRECTO = "directo";
@@ -73,11 +91,12 @@ function readCookie(name: string): string {
 export function metaIds(lead: Lead, utms: Utms): MetaIds {
   const fbclid = utms.fbclid?.trim();
   const createdMs = Date.parse(lead.createdAt) || Date.now();
-  return {
+  const ids: MetaIds = {
     vsl_lead_id: lead.id,
     fbp: readCookie("_fbp"),
     fbc: readCookie("_fbc") || (fbclid ? `fb.1.${createdMs}.${fbclid}` : ""),
   };
+  return { ...ids, meta_user_data: metaUserData(ids, readMatch()) };
 }
 
 /** Referencia corta, solo letras y números, para encontrar el lead en Kommo. */
@@ -154,8 +173,7 @@ export function buildPayload(event: LeadEvent, lead: Lead, extra: Record<string,
     kommo_tags: JSON.stringify(tags.map((t) => ({ name: t }))),
     kommo_note: JSON.stringify(note.join("\n")),
     // Arreglo para "custom_fields_values" del lead; nunca vacío (ver kommoCustomFields).
-    kommo_custom_fields: JSON.stringify(kommoCustomFields(utms, metaIds(lead, utms))),
-    ...utms,
+    kommo_custom_fields: JSON.stringify(kommoCustomFields(utms, metaIds(lead, utms))),    ...utms,
     ...extra,
     // Solo el ID de la cita (lo último de la URI), para consultarla en Make sin fórmulas.
     ...(extra.calendly_event_uri ? { calendly_event_uuid: extra.calendly_event_uri.split("/").pop() ?? "" } : {}),
