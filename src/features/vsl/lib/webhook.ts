@@ -3,7 +3,7 @@
 
 import { vslConfig } from "../config";
 import { labelOf, type OptionKey } from "./qualify";
-import { getUtms, normalizePhone, type Lead } from "./session";
+import { getUtms, normalizePhone, type Lead, type Utms } from "./session";
 
 export type LeadEvent = "aplicacion" | "agendo";
 
@@ -12,6 +12,23 @@ const KOMMO_STAGE = {
   califica: "Califica",
   prioridad_alta: "Califica",
 } as const;
+
+/** IDs de los campos de seguimiento del lead en Kommo (cuenta inmoleadssales). */
+const KOMMO_UTM_FIELDS = {
+  utm_source: 548760,
+  utm_medium: 548756,
+  utm_campaign: 548758,
+  utm_content: 548754,
+  utm_term: 548762,
+  fbclid: 548772,
+} as const;
+
+/** `custom_fields_values` de Kommo con las UTMs que trae la visita; las vacías no se mandan. */
+export function kommoCustomFields(utms: Utms): Array<{ field_id: number; values: { value: string }[] }> {
+  return (Object.keys(KOMMO_UTM_FIELDS) as (keyof typeof KOMMO_UTM_FIELDS)[])
+    .filter((k) => utms[k]?.trim())
+    .map((k) => ({ field_id: KOMMO_UTM_FIELDS[k], values: [{ value: utms[k]!.trim() }] }));
+}
 
 /** Referencia corta, solo letras y números, para encontrar el lead en Kommo. */
 export function leadRef(leadId: string): string {
@@ -86,6 +103,8 @@ export function buildPayload(event: LeadEvent, lead: Lead, extra: Record<string,
     kommo_contact_name: JSON.stringify(name),
     kommo_tags: JSON.stringify(tags.map((t) => ({ name: t }))),
     kommo_note: JSON.stringify(note.join("\n")),
+    // Arreglo para "custom_fields_values" del lead; "[]" si la visita no trae UTMs.
+    kommo_custom_fields: JSON.stringify(kommoCustomFields(utms)),
     ...utms,
     ...extra,
     // Solo el ID de la cita (lo último de la URI), para consultarla en Make sin fórmulas.
