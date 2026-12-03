@@ -143,7 +143,8 @@ async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function readMatch(): MatchData | undefined {
+/** Datos de coincidencia ya cifrados que guardó setMatchData (o undefined si no hay). */
+export function readMatch(): MatchData | undefined {
   try {
     const raw = sessionStorage.getItem(MATCH_KEY);
     return raw ? (JSON.parse(raw) as MatchData) : undefined;
