@@ -23,19 +23,61 @@ const KOMMO_UTM_FIELDS = {
   fbclid: 548772,
 } as const;
 
+/**
+ * Campos de texto del lead en Kommo para mandar después a Meta (API de Conversiones) los
+ * cambios de etapa desde Make, ligados a la misma persona que vio el anuncio.
+ */
+const KOMMO_META_FIELDS = {
+  /** ID completo del lead: el mismo que el pixel manda como external_id. */
+  vsl_lead_id: 1434461,
+  /** Cookie _fbp del pixel (identifica el navegador). */
+  fbp: 1434463,
+  /** Cookie _fbc del pixel (identifica el clic en el anuncio). */
+  fbc: 1434465,
+} as const;
+
+export type MetaIds = Partial<Record<keyof typeof KOMMO_META_FIELDS, string>>;
+
 /** Valor de utm_source cuando la visita no trae ninguna UTM (entró directo, sin anuncio). */
 export const UTM_SOURCE_DIRECTO = "directo";
 
+type KommoField = { field_id: number; values: { value: string }[] };
+
 /**
- * `custom_fields_values` de Kommo con las UTMs que trae la visita; las vacías no se mandan.
- * Nunca sale vacío: Kommo rechaza `"custom_fields_values": []` (400 «Request validation failed»)
- * y el lead no se crea. Sin UTMs se manda utm_source = «directo».
+ * `custom_fields_values` de Kommo: las UTMs que trae la visita y los identificadores para Meta;
+ * los vacíos no se mandan. Nunca sale vacío: Kommo rechaza `"custom_fields_values": []`
+ * (400 «Request validation failed») y el lead no se crea. Sin UTMs, utm_source = «directo».
  */
-export function kommoCustomFields(utms: Utms): Array<{ field_id: number; values: { value: string }[] }> {
-  const fields = (Object.keys(KOMMO_UTM_FIELDS) as (keyof typeof KOMMO_UTM_FIELDS)[])
-    .filter((k) => utms[k]?.trim())
-    .map((k) => ({ field_id: KOMMO_UTM_FIELDS[k], values: [{ value: utms[k]!.trim() }] }));
-  return fields.length ? fields : [{ field_id: KOMMO_UTM_FIELDS.utm_source, values: [{ value: UTM_SOURCE_DIRECTO }] }];
+export function kommoCustomFields(utms: Utms, meta: MetaIds = {}): KommoField[] {
+  const pick = <K extends string>(ids: Record<K, number>, src: Partial<Record<K, string>>): KommoField[] =>
+    (Object.keys(ids) as K[])
+      .filter((k) => src[k]?.trim())
+      .map((k) => ({ field_id: ids[k], values: [{ value: src[k]!.trim() }] }));
+  const utmFields = pick(KOMMO_UTM_FIELDS, utms);
+  const source = utmFields.length
+    ? utmFields
+    : [{ field_id: KOMMO_UTM_FIELDS.utm_source, values: [{ value: UTM_SOURCE_DIRECTO }] }];
+  return [...source, ...pick(KOMMO_META_FIELDS, meta)];
+}
+
+function readCookie(name: string): string {
+  if (typeof document === "undefined") return "";
+  const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
+  return m ? decodeURIComponent(m[1]) : "";
+}
+
+/**
+ * Identificadores de Meta del prospecto. _fbc lo crea el pixel al llegar con fbclid; si no
+ * existe (cookies bloqueadas) pero tenemos el fbclid, se arma con el formato de Meta.
+ */
+export function metaIds(lead: Lead, utms: Utms): MetaIds {
+  const fbclid = utms.fbclid?.trim();
+  const createdMs = Date.parse(lead.createdAt) || Date.now();
+  return {
+    vsl_lead_id: lead.id,
+    fbp: readCookie("_fbp"),
+    fbc: readCookie("_fbc") || (fbclid ? `fb.1.${createdMs}.${fbclid}` : ""),
+  };
 }
 
 /** Referencia corta, solo letras y números, para encontrar el lead en Kommo. */
@@ -112,7 +154,7 @@ export function buildPayload(event: LeadEvent, lead: Lead, extra: Record<string,
     kommo_tags: JSON.stringify(tags.map((t) => ({ name: t }))),
     kommo_note: JSON.stringify(note.join("\n")),
     // Arreglo para "custom_fields_values" del lead; nunca vacío (ver kommoCustomFields).
-    kommo_custom_fields: JSON.stringify(kommoCustomFields(utms)),
+    kommo_custom_fields: JSON.stringify(kommoCustomFields(utms, metaIds(lead, utms))),
     ...utms,
     ...extra,
     // Solo el ID de la cita (lo último de la URI), para consultarla en Make sin fórmulas.
