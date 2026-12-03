@@ -13,7 +13,7 @@ import { VslPlayer } from "../components/VslPlayer";
 import { useWatchProgress } from "../hooks/useWatchProgress";
 import { qualify, type Answers } from "../lib/qualify";
 import { captureUtms, leadStore, newId, type Lead } from "../lib/session";
-import { track } from "../lib/tracking";
+import { clearMatchData, setMatchData, track } from "../lib/tracking";
 import { requestBooking, sendLead } from "../lib/webhook";
 
 export default function LandingPage() {
@@ -33,6 +33,7 @@ export default function LandingPage() {
       if (q.get("reset") === "1") {
         progress.resetProgress();
         leadStore.clear();
+        clearMatchData();
       }
       if (q.get("unlock") === "1") progress.forceUnlock();
     }
@@ -61,6 +62,8 @@ export default function LandingPage() {
     }
     const result = qualify(answers);
     const lead: Lead = { id: newId(), answers, result, createdAt: new Date().toISOString() };
+    // Antes de los eventos: así VSL_Application, Lead y luego Schedule llevan correo, teléfono y nombre.
+    await setMatchData({ email: answers.email, phone: answers.whatsapp, name: answers.name, externalId: lead.id });
     track("VSL_Application", { status: result.status });
 
     if (!result.qualified) {
@@ -145,6 +148,7 @@ export default function LandingPage() {
         onReset={() => {
           progress.resetProgress();
           leadStore.clear();
+          clearMatchData();
           setShowForm(false);
         }}
       />
