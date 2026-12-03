@@ -23,11 +23,19 @@ const KOMMO_UTM_FIELDS = {
   fbclid: 548772,
 } as const;
 
-/** `custom_fields_values` de Kommo con las UTMs que trae la visita; las vacías no se mandan. */
+/** Valor de utm_source cuando la visita no trae ninguna UTM (entró directo, sin anuncio). */
+export const UTM_SOURCE_DIRECTO = "directo";
+
+/**
+ * `custom_fields_values` de Kommo con las UTMs que trae la visita; las vacías no se mandan.
+ * Nunca sale vacío: Kommo rechaza `"custom_fields_values": []` (400 «Request validation failed»)
+ * y el lead no se crea. Sin UTMs se manda utm_source = «directo».
+ */
 export function kommoCustomFields(utms: Utms): Array<{ field_id: number; values: { value: string }[] }> {
-  return (Object.keys(KOMMO_UTM_FIELDS) as (keyof typeof KOMMO_UTM_FIELDS)[])
+  const fields = (Object.keys(KOMMO_UTM_FIELDS) as (keyof typeof KOMMO_UTM_FIELDS)[])
     .filter((k) => utms[k]?.trim())
     .map((k) => ({ field_id: KOMMO_UTM_FIELDS[k], values: [{ value: utms[k]!.trim() }] }));
+  return fields.length ? fields : [{ field_id: KOMMO_UTM_FIELDS.utm_source, values: [{ value: UTM_SOURCE_DIRECTO }] }];
 }
 
 /** Referencia corta, solo letras y números, para encontrar el lead en Kommo. */
@@ -103,7 +111,7 @@ export function buildPayload(event: LeadEvent, lead: Lead, extra: Record<string,
     kommo_contact_name: JSON.stringify(name),
     kommo_tags: JSON.stringify(tags.map((t) => ({ name: t }))),
     kommo_note: JSON.stringify(note.join("\n")),
-    // Arreglo para "custom_fields_values" del lead; "[]" si la visita no trae UTMs.
+    // Arreglo para "custom_fields_values" del lead; nunca vacío (ver kommoCustomFields).
     kommo_custom_fields: JSON.stringify(kommoCustomFields(utms)),
     ...utms,
     ...extra,
